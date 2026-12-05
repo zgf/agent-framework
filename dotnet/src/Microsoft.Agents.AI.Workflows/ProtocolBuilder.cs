@@ -2,8 +2,10 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Microsoft.Agents.AI.Workflows.Execution;
 using Microsoft.Shared.Diagnostics;
 
@@ -11,13 +13,30 @@ namespace Microsoft.Agents.AI.Workflows;
 
 internal static class MemberAttributeExtensions
 {
-    public static (IEnumerable<Type> Sent, IEnumerable<Type> Yielded) GetAttributeTypes(this MemberInfo memberInfo)
-    {
-        IEnumerable<SendsMessageAttribute> sendsMessageAttrs = memberInfo.GetCustomAttributes<SendsMessageAttribute>();
-        IEnumerable<YieldsOutputAttribute> yieldsOutputAttrs = memberInfo.GetCustomAttributes<YieldsOutputAttribute>();
-        // TODO: Should we include [MessageHandler]?
+    private static readonly ReadOnlyCollection<Type> s_emptyTypes = Array.AsReadOnly(Type.EmptyTypes);
 
-        return (Sent: sendsMessageAttrs.Select(attr => attr.Type), Yielded: yieldsOutputAttrs.Select(attr => attr.Type));
+    private sealed class CachedMemberAttributes(ReadOnlyCollection<Type> sent, ReadOnlyCollection<Type> yielded)
+    {
+        public ReadOnlyCollection<Type> Sent { get; } = sent;
+        public ReadOnlyCollection<Type> Yielded { get; } = yielded;
+    }
+
+    private static readonly ConditionalWeakTable<MemberInfo, CachedMemberAttributes> s_cache = new();
+
+    public static (IReadOnlyList<Type> Sent, IReadOnlyList<Type> Yielded) GetAttributeTypes(this MemberInfo memberInfo)
+    {
+        CachedMemberAttributes cached = s_cache.GetValue(memberInfo, static member =>
+        {
+            Type[] sent = member.GetCustomAttributes<SendsMessageAttribute>().Select(static attr => attr.Type).ToArray();
+            Type[] yielded = member.GetCustomAttributes<YieldsOutputAttribute>().Select(static attr => attr.Type).ToArray();
+            // TODO: Should we include [MessageHandler]?
+
+            return new CachedMemberAttributes(
+                sent.Length == 0 ? s_emptyTypes : Array.AsReadOnly(sent),
+                yielded.Length == 0 ? s_emptyTypes : Array.AsReadOnly(yielded));
+        });
+
+        return (cached.Sent, cached.Yielded);
     }
 }
 
@@ -53,10 +72,8 @@ public sealed class ProtocolBuilder
     /// <returns></returns>
     public ProtocolBuilder AddMethodAttributeTypes(MethodInfo method)
     {
-        (IEnumerable<Type> sentTypes, IEnumerable<Type> yieldTypes) = method.GetAttributeTypes();
-
-        this._sendTypes.UnionWith(sentTypes);
-        this._yieldTypes.UnionWith(yieldTypes);
+        (IReadOnlyList<Type> sentTypes, IReadOnlyList<Type> yieldTypes) = method.GetAttributeTypes();
+        this.AddAttributeTypes(sentTypes, yieldTypes);
 
         return method.DeclaringType != null ? this.AddClassAttributeTypes(method.DeclaringType)
                                             : this;
@@ -71,12 +88,23 @@ public sealed class ProtocolBuilder
     /// <returns></returns>
     public ProtocolBuilder AddClassAttributeTypes(Type executorType)
     {
-        (IEnumerable<Type> sentTypes, IEnumerable<Type> yieldTypes) = executorType.GetAttributeTypes();
-
-        this._sendTypes.UnionWith(sentTypes);
-        this._yieldTypes.UnionWith(yieldTypes);
+        (IReadOnlyList<Type> sentTypes, IReadOnlyList<Type> yieldTypes) = executorType.GetAttributeTypes();
+        this.AddAttributeTypes(sentTypes, yieldTypes);
 
         return this;
+    }
+
+    private void AddAttributeTypes(IReadOnlyList<Type> sentTypes, IReadOnlyList<Type> yieldTypes)
+    {
+        for (int i = 0; i < sentTypes.Count; i++)
+        {
+            this._sendTypes.Add(sentTypes[i]);
+        }
+
+        for (int i = 0; i < yieldTypes.Count; i++)
+        {
+            this._yieldTypes.Add(yieldTypes[i]);
+        }
     }
 
     /// <summary>

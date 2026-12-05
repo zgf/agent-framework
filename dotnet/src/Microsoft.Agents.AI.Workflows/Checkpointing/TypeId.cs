@@ -3,6 +3,7 @@
 using System;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.Shared.Diagnostics;
@@ -14,6 +15,12 @@ namespace Microsoft.Agents.AI.Workflows.Checkpointing;
 /// </summary>
 public sealed class TypeId : IEquatable<TypeId>
 {
+    private static readonly ConditionalWeakTable<Type, TypeId> s_typeCache = new();
+    private int _hashCode;
+
+    internal static TypeId FromType(Type type) =>
+        s_typeCache.GetValue(type, static t => new(t));
+
     /// <inheritdoc cref="Assembly.FullName"/>
     public string AssemblyName { get; }
 
@@ -86,7 +93,14 @@ public sealed class TypeId : IEquatable<TypeId>
     /// <inheritdoc />
     /// <remarks>Hashes the normalized type name and the simple assembly name.</remarks>
     public override int GetHashCode()
-        => HashCode.Combine(this.SimpleAssemblyName, this.NormalizedTypeName);
+    {
+        if (this._hashCode == 0)
+        {
+            this._hashCode = HashCode.Combine(this.SimpleAssemblyName, this.NormalizedTypeName);
+        }
+
+        return this._hashCode;
+    }
 
     /// <inheritdoc />
     public static bool operator ==(TypeId? left, TypeId? right) => left is null ? right is null : left.Equals(right);

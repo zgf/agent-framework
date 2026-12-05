@@ -292,7 +292,7 @@ internal sealed class InProcessRunner : ISuperStepRunner, ICheckpointingHandle
                     throw new InvalidOperationException($"Cannot translate message type ID '{envelope.MessageType}' from executor '{source.Id}'.");
                 }
 
-                messageType = new(actualType);
+                messageType = TypeId.FromType(actualType);
 
                 if (value is PortableValue portableValue &&
                     !portableValue.IsType(actualType, out value))

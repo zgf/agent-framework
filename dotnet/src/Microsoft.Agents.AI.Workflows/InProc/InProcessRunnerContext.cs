@@ -82,9 +82,19 @@ internal sealed class InProcessRunnerContext : IRunnerContext
         return this;
     }
 
-    public async ValueTask<Executor> EnsureExecutorAsync(string executorId, IStepTracer? tracer, CancellationToken cancellationToken = default)
+    public ValueTask<Executor> EnsureExecutorAsync(string executorId, IStepTracer? tracer, CancellationToken cancellationToken = default)
     {
         this.CheckEnded();
+        if (this._executors.TryGetValue(executorId, out Task<Executor>? existingTask))
+        {
+            return new ValueTask<Executor>(existingTask);
+        }
+
+        return this.EnsureExecutorSlowAsync(executorId, tracer, cancellationToken);
+    }
+
+    private async ValueTask<Executor> EnsureExecutorSlowAsync(string executorId, IStepTracer? tracer, CancellationToken cancellationToken)
+    {
         Task<Executor> executorTask = this._executors.GetOrAdd(executorId, CreateExecutorAsync);
 
         async Task<Executor> CreateExecutorAsync(string id)

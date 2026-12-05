@@ -35,12 +35,17 @@ internal sealed class DelayedExternalRequestContext : IExternalRequestContext
                 : this.TargetSink.PostAsync(request);
     }
 
-    private readonly Dictionary<string, (RequestPort Port, DelayRegisteredSink Sink)> _requestPorts = [];
+    private Dictionary<string, (RequestPort Port, DelayRegisteredSink Sink)>? _requestPorts;
     private IExternalRequestContext? _targetContext;
 
     public void ApplyPortRegistrations(IExternalRequestContext targetContext)
     {
         this._targetContext = targetContext;
+
+        if (this._requestPorts is null)
+        {
+            return;
+        }
 
         foreach ((RequestPort requestPort, DelayRegisteredSink? sink) in this._requestPorts.Values)
         {
@@ -55,7 +60,7 @@ internal sealed class DelayedExternalRequestContext : IExternalRequestContext
             TargetSink = this._targetContext?.RegisterPort(port),
         };
 
-        this._requestPorts.Add(port.Id, (port, delaySink));
+        (this._requestPorts ??= []).Add(port.Id, (port, delaySink));
 
         return delaySink;
     }
@@ -75,19 +80,19 @@ internal sealed class MessageTypeTranslator
     //   So the solution for now is to register a set of known types, at the cost of duplicating this per Executor.
     //
     //     - TODO: Create a static translation map, and keep a set of "allowed" TypeIds per Excutor.
-    private static IEnumerable<Type> KnownSentTypes =>
-        [
-            typeof(ExternalRequest),
-            typeof(ExternalResponse),
+    private static readonly Type[] s_knownSentTypes =
+    [
+        typeof(ExternalRequest),
+        typeof(ExternalResponse),
 
-            // TurnToken?
-        ];
+        // TurnToken?
+    ];
 
     public MessageTypeTranslator(ISet<Type> types)
     {
-        foreach (Type type in KnownSentTypes.Concat(types))
+        foreach (Type type in s_knownSentTypes.Concat(types))
         {
-            TypeId typeId = new(type);
+            TypeId typeId = TypeId.FromType(type);
             if (this._typeLookupMap.ContainsKey(typeId))
             {
                 continue;
@@ -127,7 +132,7 @@ internal sealed class MessageTypeTranslator
 
 internal sealed class ExecutorProtocol(MessageRouter router, ISet<Type> sendTypes, ISet<Type> yieldTypes)
 {
-    private readonly HashSet<TypeId> _yieldTypes = new(yieldTypes.Select(type => new TypeId(type)));
+    private HashSet<TypeId> YieldTypeIds => field ??= new(yieldTypes.Select(TypeId.FromType));
 
     public MessageTypeTranslator SendTypeTranslator => field ??= new MessageTypeTranslator(sendTypes);
 
@@ -135,16 +140,34 @@ internal sealed class ExecutorProtocol(MessageRouter router, ISet<Type> sendType
 
     public bool CanHandle(Type type) => router.CanHandle(type);
 
-    private readonly ConcurrentDictionary<Type, bool> _canOutputCache = new();
+    private ConcurrentDictionary<Type, bool>? _canOutputCache;
 
     public bool CanOutput(Type type)
     {
-        return this._canOutputCache.GetOrAdd(type, this.CanOutputCore);
+        Throw.IfNull(type);
+
+        if (yieldTypes.Contains(type))
+        {
+            return true;
+        }
+
+        if (yieldTypes.Count == 0)
+        {
+            return false;
+        }
+
+        ConcurrentDictionary<Type, bool> cache = LazyInitializer.EnsureInitialized(
+            ref this._canOutputCache,
+            static () => new(concurrencyLevel: 1, capacity: 4))!;
+
+        return cache.TryGetValue(type, out bool cached)
+            ? cached
+            : cache.GetOrAdd(type, this.CanOutputCore);
     }
 
     private bool CanOutputCore(Type type)
     {
-        foreach (TypeId yieldType in this._yieldTypes)
+        foreach (TypeId yieldType in this.YieldTypeIds)
         {
             if (yieldType.IsMatchPolymorphic(type))
             {
