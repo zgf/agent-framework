@@ -3,9 +3,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Agents.AI.Workflows.Checkpointing;
@@ -30,42 +28,32 @@ namespace Microsoft.Agents.AI.Workflows.Execution;
 internal sealed class MessageRouter
 {
     private readonly Type[] _interfaceHandlers;
-    //private readonly Dictionary<Type, MessageHandlerF> _typedHandlers;
-    //private readonly Dictionary<TypeId, Type> _runtimeTypeMap = new();
-
-    private readonly ConcurrentDictionary<TypeId, TypeHandlingInfo> _typeInfos = new();
-
-    private record TypeHandlingInfo(Type RuntimeType, MessageHandlerF Handler)
-    {
-        [Conditional("DEBUG")]
-        private void AssertTypeCovaraince(Type expectedDerviedType) => Debug.Assert(this.RuntimeType.IsAssignableFrom(expectedDerviedType));
-
-        public TypeHandlingInfo ForDerviedType(Type derivedType)
-        {
-            this.AssertTypeCovaraince(derivedType);
-
-            return this with { RuntimeType = derivedType };
-        }
-    }
-
+    private readonly ConcurrentDictionary<Type, MessageHandlerF> _typedHandlers;
+    private readonly ConcurrentDictionary<TypeId, Type> _runtimeTypeMap;
     private readonly CatchAllF? _catchAllFunc;
 
     internal MessageRouter(Dictionary<Type, MessageHandlerF> handlers, HashSet<Type> outputTypes, CatchAllF? catchAllFunc)
     {
         Throw.IfNull(handlers);
 
-        HashSet<Type> interfaceHandlers = new();
-        foreach (Type type in handlers.Keys)
+        int capacity = Math.Max(4, handlers.Count);
+        this._typedHandlers = new(concurrencyLevel: 1, capacity: capacity);
+        this._runtimeTypeMap = new(concurrencyLevel: 1, capacity: capacity);
+
+        List<Type>? interfaceHandlers = null;
+        foreach (KeyValuePair<Type, MessageHandlerF> kvp in handlers)
         {
-            this._typeInfos[new(type)] = new(type, handlers[type]);
+            Type type = kvp.Key;
+            this._typedHandlers[type] = kvp.Value;
+            this._runtimeTypeMap[TypeId.FromType(type)] = type;
 
             if (type.IsInterface)
             {
-                interfaceHandlers.Add(type);
+                (interfaceHandlers ??= []).Add(type);
             }
         }
 
-        this._interfaceHandlers = interfaceHandlers.ToArray();
+        this._interfaceHandlers = interfaceHandlers?.ToArray() ?? [];
         this._catchAllFunc = catchAllFunc;
 
         this.IncomingTypes = [.. handlers.Keys];
@@ -84,35 +72,46 @@ internal sealed class MessageRouter
 
     private MessageHandlerF? FindHandler(Type messageType)
     {
-        for (Type? candidateType = messageType; candidateType != null; candidateType = candidateType.BaseType)
+        if (messageType is null)
         {
-            TypeId candidateTypeId = new(candidateType);
-            if (this._typeInfos.TryGetValue(candidateTypeId, out TypeHandlingInfo? handlingInfo))
-            {
-                if (candidateType != messageType)
-                {
-                    TypeHandlingInfo actualInfo = handlingInfo.ForDerviedType(messageType);
-                    this._typeInfos.TryAdd(new(messageType), actualInfo);
-                }
+            return null;
+        }
 
-                return handlingInfo.Handler;
+        if (this._typedHandlers.TryGetValue(messageType, out MessageHandlerF? exact))
+        {
+            return exact;
+        }
+
+        for (Type? candidateType = messageType; candidateType is not null; candidateType = candidateType.BaseType)
+        {
+            if (candidateType != messageType &&
+                this._typedHandlers.TryGetValue(candidateType, out MessageHandlerF? handler))
+            {
+                this.CacheDerivedHandler(messageType, handler);
+                return handler;
             }
-            else if (this._interfaceHandlers.Length > 0)
+
+            foreach (Type interfaceType in this._interfaceHandlers)
             {
-                foreach (Type interfaceType in this._interfaceHandlers.Where(it => it.IsAssignableFrom(candidateType)))
+                if (interfaceType.IsAssignableFrom(candidateType) &&
+                    this._typedHandlers.TryGetValue(interfaceType, out handler))
                 {
-                    handlingInfo = this._typeInfos[new(interfaceType)];
-
-                    // By definition we do not have a pre-calculated handler information for this candidateType, otherwise
-                    // we would have found it above. This also means we do not have a corresponding entry for the messageType.
-                    this._typeInfos.TryAdd(new(messageType), handlingInfo.ForDerviedType(messageType));
-
-                    return handlingInfo.Handler;
+                    this.CacheDerivedHandler(messageType, handler);
+                    return handler;
                 }
             }
         }
 
         return null;
+    }
+
+    private void CacheDerivedHandler(Type messageType, MessageHandlerF handler)
+    {
+        _ = this._typedHandlers.TryAdd(messageType, handler);
+        if (!messageType.ContainsGenericParameters)
+        {
+            _ = this._runtimeTypeMap.TryAdd(TypeId.FromType(messageType), messageType);
+        }
     }
 
     public async ValueTask<CallResult?> RouteMessageAsync(object message, IWorkflowContext context, bool requireRoute = false, CancellationToken cancellationToken = default)
@@ -123,10 +122,10 @@ internal sealed class MessageRouter
 
         PortableValue? portableValue = message as PortableValue;
         if (portableValue != null &&
-            this._typeInfos.TryGetValue(portableValue.TypeId, out TypeHandlingInfo? handlingInfo))
+            this._runtimeTypeMap.TryGetValue(portableValue.TypeId, out Type? runtimeType))
         {
             // If we found a runtime type, we can use it
-            message = portableValue.AsType(handlingInfo.RuntimeType) ?? message;
+            message = portableValue.AsType(runtimeType) ?? message;
         }
 
         try

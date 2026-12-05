@@ -22,7 +22,7 @@ public sealed class PortableValue
     public PortableValue(object value)
     {
         this._value = value;
-        this.TypeId = new(value.GetType());
+        this.TypeId = TypeId.FromType(value.GetType());
     }
 
     [JsonConstructor]

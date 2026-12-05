@@ -14,7 +14,7 @@ internal sealed class MessageEnvelope(
     string? targetId = null,
     Dictionary<string, string>? traceContext = null)
 {
-    public TypeId MessageType => declaredType ?? new(message.GetType());
+    public TypeId MessageType => declaredType ?? TypeId.FromType(message.GetType());
     public object Message => message;
     public ExecutorIdentity Source => source;
     public string? TargetId => targetId;
@@ -31,7 +31,7 @@ internal sealed class MessageEnvelope(
         ExecutorIdentity source,
         Type declaredType,
         string? targetId = null,
-        Dictionary<string, string>? traceContext = null) : this(message, source, new TypeId(declaredType), targetId, traceContext)
+        Dictionary<string, string>? traceContext = null) : this(message, source, TypeId.FromType(declaredType), targetId, traceContext)
     {
         if (!declaredType.IsInstanceOfType(message))
         {

@@ -52,11 +52,13 @@ internal sealed class CallResult
     /// <returns>A <see cref="CallResult"/> indicating the result of the call.</returns>
     public static CallResult ReturnResult(object? result = null) => new() { Result = result };
 
+    private static readonly CallResult s_voidSuccess = new(isVoid: true);
+
     /// <summary>
     /// Create a <see cref="CallResult"/> indicating a successful call that returned no result (void).
     /// </summary>
     /// <returns>A <see cref="CallResult"/> indicating the result of the call.</returns>
-    public static CallResult ReturnVoid() => new(isVoid: true);
+    public static CallResult ReturnVoid() => s_voidSuccess;
 
     /// <summary>
     /// Create a <see cref="CallResult"/> indicating that the call was cancelled.
