@@ -1,3 +1,12 @@
+# Microsoft.Agents.AI.Workflows.Unofficial (1.28.0.1)
+
+> **Source Code:** <https://github.com/zgf/agent-framework/tree/release/1.28.0-protocol-cache> (tag [`v1.28.0.1-unofficial`](https://github.com/zgf/agent-framework/tree/v1.28.0.1-unofficial))
+> **Upstream Base:** [`microsoft/agent-framework` tag `dotnet-1.28.0`](https://github.com/microsoft/agent-framework/releases/tag/dotnet-1.28.0) (`924a6e50ec0336f3c965ee8b1151c54085888b6e`)
+
+Unofficial performance-patched build of `Microsoft.Agents.AI.Workflows` `1.28.0` (retaining identical `Microsoft.Agents.AI.Workflows` `1.28.0.0` assembly identity and `TypeId` serialization contracts) with cached protocol member attributes, `Type`-keyed `MessageRouter` dispatch, cached `TypeId.FromType`, and fast-path `EnsureExecutorAsync`.
+
+---
+
 # About Microsoft Agent Framework
 
 Microsoft Agent Framework is a comprehensive .NET library for building, orchestrating, and deploying AI agents and multi-agent workflows. The framework provides everything from simple chat agents to complex multi-agent systems with graph-based orchestration capabilities.
