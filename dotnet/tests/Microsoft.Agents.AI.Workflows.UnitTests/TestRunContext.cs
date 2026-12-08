@@ -148,6 +148,7 @@ public class TestRunContext : IRunnerContext
 
     public bool IsCheckpointingEnabled => false;
     public bool ConcurrentRunsEnabled => false;
+    public bool EmitLifecycleEvents => true;
 
     WorkflowTelemetryContext IRunnerContext.TelemetryContext => WorkflowTelemetryContext.Disabled;
 

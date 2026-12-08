@@ -10,6 +10,7 @@ internal interface ISuperStepJoinContext
 {
     bool IsCheckpointingEnabled { get; }
     bool ConcurrentRunsEnabled { get; }
+    bool EmitLifecycleEvents { get; }
 
     ValueTask ForwardWorkflowEventAsync(WorkflowEvent workflowEvent, CancellationToken cancellationToken = default);
     ValueTask SendMessageAsync<TMessage>(string senderId, [DisallowNull] TMessage message, CancellationToken cancellationToken = default);

@@ -22,16 +22,17 @@ namespace Microsoft.Agents.AI.Workflows.InProc;
 /// scenarios where workflow execution does not require executor distribution. </para></remarks>
 internal sealed class InProcessRunner : ISuperStepRunner, ICheckpointingHandle
 {
-    public static InProcessRunner CreateTopLevelRunner(Workflow workflow, ICheckpointManager? checkpointManager, string? sessionId = null, bool enableConcurrentRuns = false, IEnumerable<Type>? knownValidInputTypes = null)
+    public static InProcessRunner CreateTopLevelRunner(Workflow workflow, ICheckpointManager? checkpointManager, string? sessionId = null, bool enableConcurrentRuns = false, IEnumerable<Type>? knownValidInputTypes = null, bool emitLifecycleEvents = true)
     {
         return new InProcessRunner(workflow,
                                    checkpointManager,
                                    sessionId,
                                    enableConcurrentRuns: enableConcurrentRuns,
-                                   knownValidInputTypes: knownValidInputTypes);
+                                   knownValidInputTypes: knownValidInputTypes,
+                                   emitLifecycleEvents: emitLifecycleEvents);
     }
 
-    public static InProcessRunner CreateSubworkflowRunner(Workflow workflow, ICheckpointManager? checkpointManager, string? sessionId = null, object? existingOwnerSignoff = null, bool enableConcurrentRuns = false, IEnumerable<Type>? knownValidInputTypes = null)
+    public static InProcessRunner CreateSubworkflowRunner(Workflow workflow, ICheckpointManager? checkpointManager, string? sessionId = null, object? existingOwnerSignoff = null, bool enableConcurrentRuns = false, IEnumerable<Type>? knownValidInputTypes = null, bool emitLifecycleEvents = true)
     {
         return new InProcessRunner(workflow,
                                    checkpointManager,
@@ -39,10 +40,11 @@ internal sealed class InProcessRunner : ISuperStepRunner, ICheckpointingHandle
                                    existingOwnerSignoff: existingOwnerSignoff,
                                    enableConcurrentRuns: enableConcurrentRuns,
                                    knownValidInputTypes: knownValidInputTypes,
-                                   subworkflow: true);
+                                   subworkflow: true,
+                                   emitLifecycleEvents: emitLifecycleEvents);
     }
 
-    private InProcessRunner(Workflow workflow, ICheckpointManager? checkpointManager, string? sessionId = null, object? existingOwnerSignoff = null, bool subworkflow = false, bool enableConcurrentRuns = false, IEnumerable<Type>? knownValidInputTypes = null)
+    private InProcessRunner(Workflow workflow, ICheckpointManager? checkpointManager, string? sessionId = null, object? existingOwnerSignoff = null, bool subworkflow = false, bool enableConcurrentRuns = false, IEnumerable<Type>? knownValidInputTypes = null, bool emitLifecycleEvents = true)
     {
         if (enableConcurrentRuns && !workflow.AllowConcurrent)
         {
@@ -53,8 +55,10 @@ internal sealed class InProcessRunner : ISuperStepRunner, ICheckpointingHandle
         this.SessionId = sessionId ?? Guid.NewGuid().ToString("N");
         this.StartExecutorId = workflow.StartExecutorId;
 
+        bool effectiveEmitLifecycleEvents = emitLifecycleEvents || checkpointManager is not null;
         this.Workflow = Throw.IfNull(workflow);
-        this.RunContext = new InProcessRunnerContext(workflow, this.SessionId, checkpointingEnabled: checkpointManager != null, this.OutgoingEvents, this.StepTracer, existingOwnerSignoff, subworkflow, enableConcurrentRuns);
+        this.StepTracer = effectiveEmitLifecycleEvents ? new InProcStepTracer() : null;
+        this.RunContext = new InProcessRunnerContext(workflow, this.SessionId, checkpointingEnabled: checkpointManager != null, this.OutgoingEvents, this.StepTracer, existingOwnerSignoff, subworkflow, enableConcurrentRuns, emitLifecycleEvents: effectiveEmitLifecycleEvents);
         this.CheckpointManager = checkpointManager;
 
         this._knownValidInputTypes = knownValidInputTypes != null
@@ -150,7 +154,7 @@ internal sealed class InProcessRunner : ISuperStepRunner, ICheckpointingHandle
         return this.RunContext.AddExternalResponseAsync(response);
     }
 
-    private InProcStepTracer StepTracer { get; } = new();
+    private InProcStepTracer? StepTracer { get; }
     private Workflow Workflow { get; init; }
     internal InProcessRunnerContext RunContext { get; init; }
     private ICheckpointManager? CheckpointManager { get; }
@@ -247,7 +251,7 @@ internal sealed class InProcessRunner : ISuperStepRunner, ICheckpointingHandle
     {
         Executor executor = await this.RunContext.EnsureExecutorAsync(receiverId, this.StepTracer, cancellationToken).ConfigureAwait(false);
 
-        this.StepTracer.TraceActivated(receiverId);
+        this.StepTracer?.TraceActivated(receiverId);
 
         // TODO: #5084 - Add delivery-level activity (max one per step per executor) to capture non-message
         // specific invocations of executor logic.
@@ -267,6 +271,7 @@ internal sealed class InProcessRunner : ISuperStepRunner, ICheckpointingHandle
                     messageType,
                     this.RunContext.BindWorkflowContext(receiverId, envelope.TraceContext),
                     this.TelemetryContext,
+                    this.RunContext.EmitLifecycleEvents,
                     cancellationToken
                 ).ConfigureAwait(false);
             }
@@ -307,7 +312,10 @@ internal sealed class InProcessRunner : ISuperStepRunner, ICheckpointingHandle
 
     private async ValueTask RunSuperstepAsync(StepContext currentStep, CancellationToken cancellationToken)
     {
-        await this.RaiseWorkflowEventAsync(this.StepTracer.Advance(currentStep)).ConfigureAwait(false);
+        if (this.StepTracer is not null)
+        {
+            await this.RaiseWorkflowEventAsync(this.StepTracer.Advance(currentStep)).ConfigureAwait(false);
+        }
 
         // Deliver the messages and queue the next step
         List<Task> receiverTasks =
@@ -334,8 +342,11 @@ internal sealed class InProcessRunner : ISuperStepRunner, ICheckpointingHandle
 
         await this.CheckpointAsync(cancellationToken).ConfigureAwait(false);
 
-        await this.RaiseWorkflowEventAsync(this.StepTracer.Complete(this.RunContext.NextStepHasActions, this.RunContext.HasUnservicedRequests))
-                  .ConfigureAwait(false);
+        if (this.StepTracer is not null)
+        {
+            await this.RaiseWorkflowEventAsync(this.StepTracer.Complete(this.RunContext.NextStepHasActions, this.RunContext.HasUnservicedRequests))
+                      .ConfigureAwait(false);
+        }
     }
 
     private WorkflowInfo? _workflowInfoCache;
@@ -365,7 +376,7 @@ internal sealed class InProcessRunner : ISuperStepRunner, ICheckpointingHandle
         RunnerStateData runnerData = await this.RunContext.ExportStateAsync().ConfigureAwait(false);
         Dictionary<ScopeKey, PortableValue> stateData = await this.RunContext.StateManager.ExportStateAsync().ConfigureAwait(false);
 
-        Checkpoint checkpoint = new(this.StepTracer.StepNumber, this._workflowInfoCache, runnerData, stateData, edgeData, this._lastCheckpointInfo);
+        Checkpoint checkpoint = new(this.StepTracer!.StepNumber, this._workflowInfoCache, runnerData, stateData, edgeData, this._lastCheckpointInfo);
         this._lastCheckpointInfo = await this.CheckpointManager.CommitCheckpointAsync(this.SessionId, checkpoint).ConfigureAwait(false);
         this.StepTracer.TraceCheckpointCreated(this._lastCheckpointInfo);
         this._checkpoints.Add(this._lastCheckpointInfo);
@@ -433,7 +444,7 @@ internal sealed class InProcessRunner : ISuperStepRunner, ICheckpointingHandle
         }
 
         this._lastCheckpointInfo = checkpointInfo;
-        this.StepTracer.Reload(checkpoint.StepNumber);
+        this.StepTracer!.Reload(checkpoint.StepNumber);
 
         async ValueTask UpdateCheckpointIndexAsync()
         {

@@ -281,29 +281,29 @@ public abstract class Executor : IIdentified
     /// <exception cref="NotSupportedException">No handler found for the message type.</exception>
     /// <exception cref="TargetInvocationException">An exception is generated while handling the message.</exception>
     public ValueTask<object?> ExecuteCoreAsync(object message, TypeId messageType, IWorkflowContext context, CancellationToken cancellationToken = default)
-        => this.ExecuteCoreAsync(message, messageType, context, WorkflowTelemetryContext.Disabled, cancellationToken);
+        => this.ExecuteCoreAsync(message, messageType, context, WorkflowTelemetryContext.Disabled, emitLifecycleEvents: true, cancellationToken);
 
-    internal async ValueTask<object?> ExecuteCoreAsync(object message, TypeId messageType, IWorkflowContext context, WorkflowTelemetryContext telemetryContext, CancellationToken cancellationToken = default)
+    internal async ValueTask<object?> ExecuteCoreAsync(object message, TypeId messageType, IWorkflowContext context, WorkflowTelemetryContext telemetryContext, bool emitLifecycleEvents = true, CancellationToken cancellationToken = default)
     {
         using var activity = telemetryContext.StartExecutorProcessActivity(this.Id, this.GetType().FullName, messageType.TypeName);
         activity?.CreateSourceLinks(context.TraceContext);
 
-        await context.AddEventAsync(new ExecutorInvokedEvent(this.Id, message), cancellationToken).ConfigureAwait(false);
+        if (emitLifecycleEvents)
+        {
+            await context.AddEventAsync(new ExecutorInvokedEvent(this.Id, message), cancellationToken).ConfigureAwait(false);
+        }
 
         CallResult? result = await this.Router.RouteMessageAsync(message, context, requireRoute: true, cancellationToken)
                                               .ConfigureAwait(false);
 
-        ExecutorEvent executionResult;
-        if (result?.IsSuccess is not false)
+        if (result?.IsSuccess is false)
         {
-            executionResult = new ExecutorCompletedEvent(this.Id, result?.Result);
+            await context.AddEventAsync(new ExecutorFailedEvent(this.Id, result.Exception), cancellationToken).ConfigureAwait(false);
         }
-        else
+        else if (emitLifecycleEvents)
         {
-            executionResult = new ExecutorFailedEvent(this.Id, result.Exception);
+            await context.AddEventAsync(new ExecutorCompletedEvent(this.Id, result?.Result), cancellationToken).ConfigureAwait(false);
         }
-
-        await context.AddEventAsync(executionResult, cancellationToken).ConfigureAwait(false);
 
         if (result is null)
         {

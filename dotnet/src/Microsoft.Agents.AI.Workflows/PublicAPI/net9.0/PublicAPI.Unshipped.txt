@@ -1,1 +1,2 @@
-#nullable enable
+﻿#nullable enable
+Microsoft.Agents.AI.Workflows.InProc.InProcessExecutionEnvironment.WithLifecycleEvents(bool enabled) -> Microsoft.Agents.AI.Workflows.InProc.InProcessExecutionEnvironment!
