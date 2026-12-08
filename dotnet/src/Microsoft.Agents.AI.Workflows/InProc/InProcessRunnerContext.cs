@@ -47,7 +47,8 @@ internal sealed class InProcessRunnerContext : IRunnerContext
         object? existingOwnershipSignoff = null,
         bool subworkflow = false,
         bool enableConcurrentRuns = false,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        bool emitLifecycleEvents = true)
     {
         if (enableConcurrentRuns)
         {
@@ -68,6 +69,7 @@ internal sealed class InProcessRunnerContext : IRunnerContext
 
         this.IsCheckpointingEnabled = checkpointingEnabled;
         this.ConcurrentRunsEnabled = enableConcurrentRuns;
+        this.EmitLifecycleEvents = emitLifecycleEvents;
         this.OutgoingEvents = outgoingEvents;
     }
     public WorkflowTelemetryContext TelemetryContext => this._workflow.TelemetryContext;
@@ -388,6 +390,7 @@ internal sealed class InProcessRunnerContext : IRunnerContext
 
     public bool IsCheckpointingEnabled { get; }
     public bool ConcurrentRunsEnabled { get; }
+    public bool EmitLifecycleEvents { get; }
 
     internal Task PrepareForCheckpointAsync(CancellationToken cancellationToken = default)
     {

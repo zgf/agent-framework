@@ -95,7 +95,8 @@ internal class WorkflowHostExecutor : Executor, IAsyncDisposable
                                                                          this._checkpointManager,
                                                                          this._sessionId,
                                                                          this._ownershipToken,
-                                                                         this.JoinContext.ConcurrentRunsEnabled);
+                                                                         this.JoinContext.ConcurrentRunsEnabled,
+                                                                         emitLifecycleEvents: this.JoinContext.EmitLifecycleEvents);
         }
 
         return this._activeRunner;

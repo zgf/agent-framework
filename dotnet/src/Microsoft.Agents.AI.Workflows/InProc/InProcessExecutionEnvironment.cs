@@ -15,12 +15,15 @@ namespace Microsoft.Agents.AI.Workflows.InProc;
 /// </summary>
 public sealed class InProcessExecutionEnvironment : IWorkflowExecutionEnvironment
 {
-    internal InProcessExecutionEnvironment(ExecutionMode mode, bool enableConcurrentRuns = false, CheckpointManager? checkpointManager = null)
+    private readonly bool _emitLifecycleEvents;
+
+    internal InProcessExecutionEnvironment(ExecutionMode mode, bool enableConcurrentRuns = false, CheckpointManager? checkpointManager = null, bool emitLifecycleEvents = true)
     {
         this.ExecutionMode = mode;
         this.EnableConcurrentRuns = enableConcurrentRuns;
 
         this.CheckpointManager = checkpointManager;
+        this._emitLifecycleEvents = emitLifecycleEvents;
     }
 
     /// <summary>
@@ -34,7 +37,42 @@ public sealed class InProcessExecutionEnvironment : IWorkflowExecutionEnvironmen
     /// </returns>
     public InProcessExecutionEnvironment WithCheckpointing(CheckpointManager? checkpointManager)
     {
-        return new(this.ExecutionMode, this.EnableConcurrentRuns, checkpointManager);
+        return new(this.ExecutionMode, this.EnableConcurrentRuns, checkpointManager, this._emitLifecycleEvents);
+    }
+
+    /// <summary>
+    /// Configures a new execution environment, inheriting configuration from the current one, with control over whether
+    /// per-executor (<see cref="ExecutorInvokedEvent"/>, <see cref="ExecutorCompletedEvent"/>) and per-superstep
+    /// (<see cref="SuperStepStartedEvent"/>, <see cref="SuperStepCompletedEvent"/>) lifecycle events are emitted.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// When checkpointing is enabled (<see cref="IsCheckpointingEnabled"/> is <see langword="true"/>, including sessions
+    /// created via <see cref="WorkflowHostingExtensions.AsAIAgent"/> / <see cref="WorkflowSession"/> which attach implicit
+    /// in-memory checkpointing), lifecycle events remain enabled regardless of this setting because session state and
+    /// external-request tracking as well as streamed <see cref="SuperStepCompletedEvent"/> checkpoint notifications depend on them.
+    /// </para>
+    /// <para>
+    /// <c>WorkflowEvaluationExtensions.EvaluateAsync</c> reconstructs queries and per-agent turns from
+    /// <see cref="ExecutorInvokedEvent"/> and <see cref="ExecutorCompletedEvent"/>, so keep lifecycle events enabled when
+    /// collecting runs for evaluation.
+    /// </para>
+    /// <para>
+    /// Subworkflows inherit this setting. OpenTelemetry activities configured via
+    /// <see cref="OpenTelemetryWorkflowBuilderExtensions.WithOpenTelemetry"/>, failure events
+    /// (<see cref="ExecutorFailedEvent"/>, <see cref="WorkflowErrorEvent"/>), output events (<see cref="WorkflowOutputEvent"/>),
+    /// request events (<see cref="RequestInfoEvent"/>), <see cref="WorkflowStartedEvent"/>, and custom events added via
+    /// <see cref="IWorkflowContext.AddEventAsync"/> are unaffected.
+    /// </para>
+    /// </remarks>
+    /// <param name="enabled"><see langword="true"/> to emit lifecycle events; <see langword="false"/> to suppress them in non-checkpointing runs.</param>
+    /// <returns>
+    /// A new <see cref="InProcessExecutionEnvironment"/> configured with the requested lifecycle-event setting, inheriting
+    /// configuration from the current environment.
+    /// </returns>
+    public InProcessExecutionEnvironment WithLifecycleEvents(bool enabled)
+    {
+        return new(this.ExecutionMode, this.EnableConcurrentRuns, this.CheckpointManager, emitLifecycleEvents: enabled);
     }
 
     internal ExecutionMode ExecutionMode { get; }
@@ -46,7 +84,7 @@ public sealed class InProcessExecutionEnvironment : IWorkflowExecutionEnvironmen
 
     internal ValueTask<AsyncRunHandle> BeginRunAsync(Workflow workflow, string? sessionId, IEnumerable<Type> knownValidInputTypes, CancellationToken cancellationToken)
     {
-        InProcessRunner runner = InProcessRunner.CreateTopLevelRunner(workflow, this.CheckpointManager, sessionId, this.EnableConcurrentRuns, knownValidInputTypes);
+        InProcessRunner runner = InProcessRunner.CreateTopLevelRunner(workflow, this.CheckpointManager, sessionId, this.EnableConcurrentRuns, knownValidInputTypes, this._emitLifecycleEvents);
         return runner.BeginStreamAsync(this.ExecutionMode, cancellationToken);
     }
 
@@ -55,7 +93,7 @@ public sealed class InProcessExecutionEnvironment : IWorkflowExecutionEnvironmen
 
     internal ValueTask<AsyncRunHandle> ResumeRunAsync(Workflow workflow, CheckpointInfo fromCheckpoint, IEnumerable<Type> knownValidInputTypes, bool republishPendingEvents, CancellationToken cancellationToken = default)
     {
-        InProcessRunner runner = InProcessRunner.CreateTopLevelRunner(workflow, this.CheckpointManager, fromCheckpoint.SessionId, this.EnableConcurrentRuns, knownValidInputTypes);
+        InProcessRunner runner = InProcessRunner.CreateTopLevelRunner(workflow, this.CheckpointManager, fromCheckpoint.SessionId, this.EnableConcurrentRuns, knownValidInputTypes, this._emitLifecycleEvents);
         return runner.ResumeStreamAsync(this.ExecutionMode, fromCheckpoint, republishPendingEvents, cancellationToken);
     }
 
